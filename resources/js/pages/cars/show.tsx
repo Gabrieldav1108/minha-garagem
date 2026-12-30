@@ -1,7 +1,8 @@
 import { Deferred, Head } from '@inertiajs/react';
 import { Plus } from 'lucide-react';
+import { useState } from 'react';
 import CarDialog from '@/components/cars/car-dialog';
-import CarImage from '@/components/cars/car-image';
+import CarCarousel from '@/components/cars/car-carousel';
 import CarPhotoActions from '@/components/cars/car-photo-actions';
 import ItemDialog from '@/components/cars/item-dialog';
 import ItemRow from '@/components/cars/item-row';
@@ -11,13 +12,15 @@ import { Button } from '@/components/ui/button';
 import { summarize } from '@/lib/items';
 import { formatCents, pluralize } from '@/lib/utils';
 import { destroy } from '@/routes/cars';
-import type { Car, FipeVehicle, Item, Option } from '@/types';
+import type { Car, CarPhoto, FipeVehicle, Item, Option } from '@/types';
 
 type Fipe = { vehicle: FipeVehicle | null; error: string | null };
 
 type Props = {
     car: Car;
     items: Item[];
+    photos: CarPhoto[];
+    maxPhotos: number;
     categories: Option[];
     priorities: Option<number>[];
     fipe?: Fipe;
@@ -47,10 +50,14 @@ function FipePrice({ fipe }: { fipe?: Fipe }) {
 export default function CarShow({
     car,
     items,
+    photos,
+    maxPhotos,
     categories,
     priorities,
     fipe,
 }: Props) {
+    const [scrolledTo, setScrolledTo] = useState(0);
+    const current = Math.max(0, Math.min(scrolledTo, photos.length - 1));
     const { pending, purchased, missingCents, spentCents, hasUnpriced } =
         summarize(items);
     const options = { carId: car.id, categories, priorities };
@@ -87,10 +94,22 @@ export default function CarShow({
                             <FipePrice fipe={fipe} />
                         </Deferred>
                     </div>
-                    <CarPhotoActions car={car} />
+                    <CarPhotoActions
+                        carId={car.id}
+                        photoCount={photos.length}
+                        maxPhotos={maxPhotos}
+                        current={photos[current]}
+                    />
                 </div>
-                <div className="aspect-[2/1] overflow-hidden max-md:order-first md:aspect-auto md:h-80">
-                    <CarImage car={car} />
+                <div className="relative aspect-[2/1] max-md:order-first md:aspect-auto md:min-h-80">
+                    <div className="absolute inset-0">
+                        <CarCarousel
+                            photos={photos}
+                            name={car.nickname ?? car.model}
+                            current={current}
+                            onChange={setScrolledTo}
+                        />
+                    </div>
                 </div>
             </section>
 
@@ -195,7 +214,7 @@ export default function CarShow({
                             url={destroy.url(car.id)}
                             action="Remover carro"
                             title="Remover este carro da garagem?"
-                            description="A lista de itens e a foto também serão apagadas. Não dá para desfazer."
+                            description="A lista de itens e as fotos também serão apagadas. Não dá para desfazer."
                         />
                     </div>
                 </aside>

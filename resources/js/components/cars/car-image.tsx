@@ -1,27 +1,22 @@
 import CarSilhouette from '@/components/car-silhouette';
-import { cn } from '@/lib/utils';
-import type { Car } from '@/types';
+import type { CarPhoto } from '@/types';
 
-type Props = { car: Car; className?: string };
+type Props = { photo?: CarPhoto; alt: string };
 
-export default function CarImage({ car, className }: Props) {
-    if (car.photo_url) {
+export default function CarImage({ photo, alt }: Props) {
+    if (photo) {
         return (
             <img
-                src={car.photo_url}
-                alt={`Foto do ${car.nickname ?? car.model}`}
-                className={cn('size-full object-cover', className)}
+                src={photo.url}
+                alt={alt}
+                loading="lazy"
+                className="size-full object-cover"
             />
         );
     }
 
     return (
-        <div
-            className={cn(
-                'flex size-full items-center justify-center p-8',
-                className,
-            )}
-        >
+        <div className="flex size-full items-center justify-center p-8">
             <CarSilhouette className="w-full" />
         </div>
     );

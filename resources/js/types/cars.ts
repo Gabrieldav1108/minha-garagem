@@ -8,8 +8,9 @@ export type Car = {
     plate: string | null;
     color: string | null;
     mileage: number | null;
-    photo_url: string | null;
 };
+
+export type CarPhoto = { id: number; url: string };
 
 export type Item = {
     id: number;

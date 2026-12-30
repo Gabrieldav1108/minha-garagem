@@ -5,24 +5,44 @@ import ConfirmDelete from '@/components/confirm-delete';
 import InputError from '@/components/input-error';
 import { Button } from '@/components/ui/button';
 import { usePhotoUpload } from '@/hooks/use-photo-upload';
-import { destroy } from '@/routes/cars/photo';
-import type { Car } from '@/types';
+import { destroy } from '@/routes/cars/photos';
+import type { CarPhoto } from '@/types';
 
-export default function CarPhotoActions({ car }: { car: Car }) {
+type Props = {
+    carId: number;
+    photoCount: number;
+    maxPhotos: number;
+    current?: CarPhoto;
+};
+
+export default function CarPhotoActions({
+    carId,
+    photoCount,
+    maxPhotos,
+    current,
+}: Props) {
     const input = useRef<HTMLInputElement>(null);
-    const { send, progress, error } = usePhotoUpload(car.id);
+    const { send, progress, error } = usePhotoUpload(carId);
     const [editing, setEditing] = useState(false);
     const sending = progress !== null;
-    const locked = car.photo_url !== null && !editing && !sending;
+    const available = maxPhotos - photoCount;
+    const locked = photoCount > 0 && !editing && !sending;
 
     const select = (event: ChangeEvent<HTMLInputElement>) => {
-        const file = event.target.files?.[0];
+        const files = Array.from(event.target.files ?? []);
         event.target.value = '';
 
-        if (file) {
-            setEditing(false);
-            void send(file);
+        if (files.length === 0) {
+            return;
         }
+
+        setEditing(false);
+        void send(
+            files.slice(0, available),
+            files.length > available
+                ? `Cada carro pode ter no máximo ${maxPhotos} fotos. As que passaram do limite não foram enviadas.`
+                : null,
+        );
     };
 
     return (
@@ -30,8 +50,9 @@ export default function CarPhotoActions({ car }: { car: Car }) {
             <input
                 ref={input}
                 type="file"
+                multiple
                 accept="image/jpeg,image/png,image/webp"
-                aria-label="Foto do carro"
+                aria-label="Fotos do carro"
                 className="hidden"
                 onChange={select}
             />
@@ -43,37 +64,38 @@ export default function CarPhotoActions({ car }: { car: Car }) {
                         onClick={() => setEditing(true)}
                     >
                         <Pencil />
-                        Editar foto
+                        Editar fotos
                     </Button>
                 ) : (
                     <Button
                         type="button"
                         variant="outline"
-                        disabled={sending}
+                        disabled={sending || available <= 0}
                         onClick={() => input.current?.click()}
                     >
                         <Camera />
-                        {sending
-                            ? `Enviando… ${progress}%`
-                            : car.photo_url
-                              ? 'Trocar foto'
-                              : 'Adicionar foto'}
+                        {progress
+                            ? `Enviando ${progress.current} de ${progress.total}… ${progress.percentage}%`
+                            : available > 0
+                              ? 'Adicionar fotos'
+                              : `Limite de ${maxPhotos} fotos`}
                     </Button>
                 )}
-                {car.photo_url && editing && (
+                {current && editing && !sending && (
                     <>
                         <ConfirmDelete
-                            url={destroy.url(car.id)}
-                            action="Remover foto"
-                            title="Remover a foto do carro?"
-                            description="O desenho do carro volta a aparecer no lugar dela."
+                            key={current.id}
+                            url={destroy.url([carId, current.id])}
+                            action="Remover esta foto"
+                            title="Remover a foto que está aparecendo?"
+                            description="As outras fotos do carro continuam salvas."
                         />
                         <Button
                             type="button"
                             variant="ghost"
                             onClick={() => setEditing(false)}
                         >
-                            Cancelar
+                            Concluir
                         </Button>
                     </>
                 )}

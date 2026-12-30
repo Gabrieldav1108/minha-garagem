@@ -7,9 +7,9 @@ import { Button } from '@/components/ui/button';
 import { summarize } from '@/lib/items';
 import { cn, formatCents, pluralize } from '@/lib/utils';
 import { search, show } from '@/routes/cars';
-import type { Car, Item } from '@/types';
+import type { Car, CarPhoto, Item } from '@/types';
 
-type GarageCar = Car & { items: Item[] };
+type GarageCar = Car & { items: Item[]; photos: CarPhoto[] };
 
 function CarCard({ car }: { car: GarageCar }) {
     const { purchased, missingCents } = summarize(car.items);
@@ -20,7 +20,10 @@ function CarCard({ car }: { car: GarageCar }) {
             className="group flex h-full flex-col overflow-hidden rounded-3xl bg-card transition-shadow hover:shadow-xl hover:shadow-foreground/5"
         >
             <div className="aspect-[2/1] shrink-0 overflow-hidden bg-secondary">
-                <CarImage car={car} />
+                <CarImage
+                    photo={car.photos[0]}
+                    alt={`Foto do ${car.nickname ?? car.model}`}
+                />
             </div>
             <div className="flex grow flex-col p-6">
                 <p className="text-sm text-muted-foreground">
