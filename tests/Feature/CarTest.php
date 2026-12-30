@@ -1,0 +1,188 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Car;
+use App\Models\Item;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Factory;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Inertia\Testing\AssertableInertia as Assert;
+use Tests\TestCase;
+
+class CarTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const CODES = ['brand' => '26', 'model' => '8452', 'year' => '2019-5'];
+
+    private function fakeFipe(string $price = 'R$ 66.369,00'): void
+    {
+        Http::preventStrayRequests();
+        Http::fake([
+            '*/cars/brands' => Http::response([['code' => '26', 'name' => 'Hyundai'], ['code' => '6', 'name' => 'Audi']]),
+            '*/brands/26/models' => Http::response([['code' => '8452', 'name' => 'HB20 1 Million']]),
+            '*/models/8452/years' => Http::response([['code' => '32000-5', 'name' => '32000 Flex'], ['code' => '2019-5', 'name' => '2019 Flex']]),
+            '*/years/2019-5' => Http::response([
+                'price' => $price, 'brand' => 'Hyundai', 'model' => 'HB20 1 Million', 'modelYear' => 2019,
+                'fuel' => 'Flex', 'codeFipe' => '015158-0', 'referenceMonth' => 'dezembro de 2026',
+            ]),
+        ]);
+    }
+
+    public function test_guests_cannot_see_anything(): void
+    {
+        foreach ([route('garage'), route('cars.search'), route('cars.show', Car::factory()->create())] as $url) {
+            $this->get($url)->assertRedirect(route('login'));
+        }
+    }
+
+    public function test_search_walks_through_brand_model_and_year(): void
+    {
+        $this->fakeFipe();
+
+        $this->actingAs(User::factory()->create())
+            ->get(route('cars.search', self::CODES))
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('cars/search')
+                ->where('brands.0.name', 'Audi')
+                ->where('years.0.name', 'Zero km Flex')
+                ->where('vehicle.price', 'R$ 66.369,00')
+                ->where('fipeError', null));
+    }
+
+    public function test_search_explains_api_failures_and_does_not_cache_them(): void
+    {
+        Http::fakeSequence()->push([], 429)->push([['code' => '26', 'name' => 'Hyundai']]);
+        $this->actingAs(User::factory()->create());
+
+        $this->get(route('cars.search'))->assertInertia(fn (Assert $page) => $page
+            ->where('fipeError', fn (string $error) => str_contains($error, 'limite diário')));
+        $this->get(route('cars.search'))->assertInertia(fn (Assert $page) => $page
+            ->where('fipeError', null)->has('brands', 1));
+    }
+
+    public function test_codes_cannot_change_the_api_url(): void
+    {
+        $this->fakeFipe();
+
+        $this->actingAs(User::factory()->create())
+            ->post(route('cars.store'), ['brand' => '../x', 'model' => '1', 'year' => '1'])
+            ->assertSessionHasErrors('year');
+
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('cars', 0);
+    }
+
+    public function test_saves_a_car_for_the_logged_user(): void
+    {
+        $this->fakeFipe();
+        $user = User::factory()->create();
+
+        $this->actingAs($user)->post(route('cars.store'), self::CODES)
+            ->assertRedirect(route('cars.show', Car::sole()));
+
+        $this->assertSame('HB20 1 Million', $user->cars()->sole()->model);
+    }
+
+    public function test_price_comes_from_the_api_and_follows_its_updates(): void
+    {
+        $car = Car::factory()->create();
+        $this->actingAs($car->user);
+
+        foreach (['R$ 66.369,00', 'R$ 65.000,00'] as $price) {
+            Http::swap(new Factory);
+            $this->fakeFipe($price);
+
+            $this->get(route('cars.show', $car))->assertInertia(fn (Assert $page) => $page
+                ->missing('fipe')
+                ->loadDeferredProps(fn (Assert $page) => $page->where('fipe.vehicle.price', $price)));
+
+            $this->travel(61)->minutes();
+        }
+    }
+
+    public function test_car_page_works_when_fipe_is_down(): void
+    {
+        Http::fake(['*' => Http::response([], 500)]);
+        $car = Car::factory()->create();
+
+        $this->actingAs($car->user)->get(route('cars.show', $car))->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->loadDeferredProps(fn (Assert $page) => $page->where('fipe.vehicle', null)->has('fipe.error')));
+    }
+
+    public function test_updates_personal_data(): void
+    {
+        $car = Car::factory()->create();
+
+        $this->actingAs($car->user)->patch(route('cars.update', $car), [
+            'nickname' => 'Azulão', 'plate' => 'abc-1d23', 'color' => 'Azul', 'mileage' => '45000',
+        ])->assertSessionHasNoErrors();
+
+        $car->refresh();
+        $this->assertSame(['Azulão', 'ABC1D23', 'Azul', 45000], [$car->nickname, $car->plate, $car->color, $car->mileage]);
+
+        $this->patch(route('cars.update', $car), ['plate' => '123', 'mileage' => '-1'])
+            ->assertSessionHasErrors(['plate', 'mileage']);
+    }
+
+    public function test_photo_is_private_replaced_and_removed(): void
+    {
+        Storage::fake();
+        $car = Car::factory()->create();
+        $this->actingAs($car->user);
+
+        $this->patch(route('cars.update', $car), ['photo' => UploadedFile::fake()->image('a.jpg')])->assertSessionHasNoErrors();
+        $first = $car->refresh()->photo_path;
+        $this->get(route('cars.photo', $car))->assertOk();
+
+        $this->patch(route('cars.update', $car), ['photo' => UploadedFile::fake()->image('b.jpg')]);
+        $second = $car->refresh()->photo_path;
+        Storage::assertMissing($first);
+        Storage::assertExists($second);
+
+        $this->actingAs(User::factory()->create())->get(route('cars.photo', $car))->assertNotFound();
+
+        $this->actingAs($car->user)->patch(route('cars.update', $car), ['remove_photo' => '1']);
+        Storage::assertMissing($second);
+        $this->get(route('cars.photo', $car))->assertNotFound();
+    }
+
+    public function test_rejects_files_that_are_not_photos(): void
+    {
+        $car = Car::factory()->create();
+
+        $this->actingAs($car->user)
+            ->patch(route('cars.update', $car), ['photo' => UploadedFile::fake()->create('a.svg', 10, 'image/svg+xml')])
+            ->assertSessionHasErrors('photo');
+    }
+
+    public function test_users_only_reach_their_own_cars(): void
+    {
+        $car = Car::factory()->create();
+        $this->actingAs(User::factory()->create());
+
+        $this->get(route('garage'))->assertInertia(fn (Assert $page) => $page->has('cars', 0));
+        $this->get(route('cars.show', $car))->assertNotFound();
+        $this->patch(route('cars.update', $car), ['nickname' => 'x'])->assertNotFound();
+        $this->delete(route('cars.destroy', $car))->assertNotFound();
+        $this->assertModelExists($car);
+    }
+
+    public function test_deleting_the_account_removes_cars_items_and_photos(): void
+    {
+        Storage::fake();
+        $car = Car::factory()->create(['photo_path' => UploadedFile::fake()->image('a.jpg')->store('cars')]);
+        Item::factory()->for($car)->create();
+
+        $this->actingAs($car->user)->delete(route('profile.destroy'), ['password' => 'password'])->assertSessionHasNoErrors();
+
+        $this->assertDatabaseCount('cars', 0);
+        $this->assertDatabaseCount('items', 0);
+        Storage::assertMissing($car->photo_path);
+    }
+}
