@@ -3,7 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\Car;
-use App\Repositories\CarRepository;
+use App\Models\CarPhoto;
+use App\Repositories\CarPhotoRepository;
 use App\Repositories\RepositoryException;
 use App\Services\R2Service;
 use Illuminate\Http\JsonResponse;
@@ -18,15 +19,13 @@ class CarPhotoController extends Controller
     private const string CONTENT_TYPE = 'image/jpeg';
 
     public function __construct(
-        private readonly CarRepository $cars,
+        private readonly CarPhotoRepository $photos,
         private readonly R2Service $r2,
     ) {}
 
-    public function show(Car $car): RedirectResponse
+    public function show(Car $car, CarPhoto $photo): RedirectResponse
     {
-        abort_if($car->photo_path === null, 404);
-
-        return redirect()->away($this->r2->viewUrl($car->photo_path, self::CONTENT_TYPE), headers: [
+        return redirect()->away($this->r2->viewUrl($photo->path, self::CONTENT_TYPE), headers: [
             'Cache-Control' => 'private, max-age='.(R2Service::VIEW_URL_MINUTES - 1) * 60,
         ]);
     }
@@ -34,8 +33,8 @@ class CarPhotoController extends Controller
     public function upload(Request $request, Car $car): JsonResponse
     {
         $request->validate(
-            ['size' => ['required', 'integer', 'min:1', 'max:'.Car::PHOTO_MAX_SIZE]],
-            ['size.max' => 'A foto deve ter no máximo 5 MB.'],
+            ['size' => ['required', 'integer', 'min:1', 'max:'.CarPhoto::MAX_SIZE]],
+            ['size.max' => 'Cada foto deve ter no máximo 5 MB.'],
         );
 
         $path = "cars/{$car->id}/".Str::lower((string) Str::ulid()).'.jpg';
@@ -49,55 +48,71 @@ class CarPhotoController extends Controller
 
     public function store(Request $request, Car $car): RedirectResponse
     {
-        $path = $request->validate([
-            'path' => ['required', 'string', "regex:#^cars/{$car->id}/[0-9a-z]{26}\.jpg$#D"],
-        ])['path'];
+        $paths = $request->validate([
+            'paths' => ['required', 'array', 'max:'.CarPhoto::MAX_PER_CAR],
+            'paths.*' => ['required', 'string', 'distinct', "regex:#^cars/{$car->id}/[0-9a-z]{26}\.jpg$#D"],
+        ])['paths'];
 
-        $oldPhoto = $car->photo_path;
+        $saved = $this->photos->listByCar($car)->pluck('path')->all();
+        $new = array_values(array_diff($paths, $saved));
 
-        if ($path === $oldPhoto) {
+        if ($new === []) {
             return to_route('cars.show', $car);
         }
 
-        if (! $this->r2->exists($path)) {
-            throw ValidationException::withMessages(['path' => 'A foto ainda não chegou ao armazenamento.']);
-        }
+        if ($error = $this->rejection($new, count($saved))) {
+            $this->discard($new);
 
-        if ($this->r2->size($path) > Car::PHOTO_MAX_SIZE) {
-            $this->r2->delete($path);
-
-            throw ValidationException::withMessages(['path' => 'A foto deve ter no máximo 5 MB.']);
+            throw ValidationException::withMessages(['paths' => $error]);
         }
 
         try {
-            $this->cars->update($car, ['photo_path' => $path]);
+            $this->photos->createMany($car, $new);
         } catch (RepositoryException $e) {
-            $this->r2->delete($path);
+            $this->discard($new);
 
             throw $e;
         }
 
-        if ($oldPhoto) {
-            $this->r2->delete($oldPhoto);
-        }
-
-        Inertia::flash('toast', ['type' => 'success', 'message' => 'Foto salva.']);
+        Inertia::flash('toast', ['type' => 'success', 'message' => count($new) === 1 ? 'Foto salva.' : 'Fotos salvas.']);
 
         return to_route('cars.show', $car);
     }
 
-    public function destroy(Car $car): RedirectResponse
+    public function destroy(Car $car, CarPhoto $photo): RedirectResponse
     {
-        $photo = $car->photo_path;
-
-        $this->cars->update($car, ['photo_path' => null]);
-
-        if ($photo) {
-            $this->r2->delete($photo);
-        }
+        $this->photos->delete($photo);
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Foto removida.']);
 
         return to_route('cars.show', $car);
+    }
+
+    /** @param  list<string>  $paths */
+    private function rejection(array $paths, int $savedCount): ?string
+    {
+        if ($savedCount + count($paths) > CarPhoto::MAX_PER_CAR) {
+            return 'Cada carro pode ter no máximo '.CarPhoto::MAX_PER_CAR.' fotos.';
+        }
+
+        foreach ($paths as $path) {
+            if (! $this->r2->exists($path)) {
+                return 'Uma das fotos não chegou ao armazenamento. Tente de novo.';
+            }
+
+            if ($this->r2->size($path) > CarPhoto::MAX_SIZE) {
+                return 'Cada foto deve ter no máximo 5 MB.';
+            }
+        }
+
+        return null;
+    }
+
+    /** @param  list<string>  $paths */
+    private function discard(array $paths): void
+    {
+        foreach ($paths as $path) {
+            $this->r2->delete($path);
+        }
     }
 }

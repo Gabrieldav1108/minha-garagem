@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Car;
+use App\Models\CarPhoto;
 use App\Models\Item;
 use App\Models\User;
 use App\Repositories\CarRepository;
@@ -56,34 +57,34 @@ class RepositoryFailureTest extends TestCase
         }
     }
 
-    public function test_failed_update_keeps_the_old_photo_and_discards_the_new_one(): void
+    public function test_failed_photo_save_discards_the_uploaded_files(): void
     {
         $disk = Storage::fake(R2Service::DISK);
-        $car = Car::factory()->create(['photo_path' => 'cars/1/antiga.jpg']);
-        $new = "cars/{$car->id}/".str_repeat('a', 26).'.jpg';
-        $disk->put('cars/1/antiga.jpg', 'bytes');
-        $disk->put($new, 'bytes');
-        Car::updated(fn () => throw new PDOException('falha simulada'));
+        $car = Car::factory()->create();
+        $path = "cars/{$car->id}/".str_repeat('a', 26).'.jpg';
+        $disk->put($path, 'bytes');
+        CarPhoto::created(fn () => throw new PDOException('falha simulada'));
 
         $this->actingAs($car->user)
-            ->post(route('cars.photo.store', $car), ['path' => $new])
+            ->post(route('cars.photos.store', $car), ['paths' => [$path]])
             ->assertInertiaFlash('toast.type', 'error');
 
-        $this->assertSame('cars/1/antiga.jpg', $car->refresh()->photo_path);
-        $this->assertSame(['cars/1/antiga.jpg'], $disk->allFiles());
+        $this->assertDatabaseCount('car_photos', 0);
+        $disk->assertMissing($path);
     }
 
     public function test_failed_account_deletion_keeps_cars_and_photos(): void
     {
         $disk = Storage::fake(R2Service::DISK);
         $disk->put('cars/1/a.jpg', 'bytes');
-        $car = Car::factory()->create(['photo_path' => 'cars/1/a.jpg']);
+        $car = Car::factory()->has(CarPhoto::factory()->state(['path' => 'cars/1/a.jpg']), 'photos')->create();
         User::deleted(fn () => throw new PDOException('falha simulada'));
 
         $this->actingAs($car->user)->delete(route('profile.destroy'), ['password' => 'password']);
 
         $this->assertModelExists($car->user);
         $this->assertModelExists($car);
+        $this->assertDatabaseCount('car_photos', 1);
         $disk->assertExists('cars/1/a.jpg');
     }
 }

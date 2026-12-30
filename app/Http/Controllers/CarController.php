@@ -5,10 +5,13 @@ namespace App\Http\Controllers;
 use App\Enums\ItemCategory;
 use App\Enums\Priority;
 use App\Http\Requests\CarUpdateRequest;
+use App\Http\Resources\CarPhotoResource;
 use App\Http\Resources\CarResource;
 use App\Http\Resources\ItemResource;
 use App\Models\Car;
+use App\Models\CarPhoto;
 use App\Models\User;
+use App\Repositories\CarPhotoRepository;
 use App\Repositories\CarRepository;
 use App\Repositories\ItemRepository;
 use App\Services\FipeException;
@@ -26,12 +29,13 @@ class CarController extends Controller
 
     public function index(#[CurrentUser] User $user): Response
     {
-        $cars = $this->cars->listWithItems($user);
+        $cars = $this->cars->listForGarage($user);
 
         return Inertia::render('garage', [
             'cars' => $cars->map(fn (Car $car) => [
                 ...CarResource::make($car)->resolve(),
                 'items' => ItemResource::collection($car->items)->resolve(),
+                'photos' => CarPhotoResource::collection($car->photos)->resolve(),
             ]),
         ]);
     }
@@ -65,11 +69,13 @@ class CarController extends Controller
         return to_route('cars.show', $car);
     }
 
-    public function show(Car $car, FipeService $fipe, ItemRepository $items): Response
+    public function show(Car $car, FipeService $fipe, ItemRepository $items, CarPhotoRepository $photos): Response
     {
         return Inertia::render('cars/show', [
             'car' => CarResource::make($car)->resolve(),
             'items' => ItemResource::collection($items->listByPriority($car))->resolve(),
+            'photos' => CarPhotoResource::collection($photos->listByCar($car))->resolve(),
+            'maxPhotos' => CarPhoto::MAX_PER_CAR,
             'categories' => array_map(
                 fn (ItemCategory $category) => ['value' => $category->value, 'label' => $category->label()],
                 ItemCategory::cases(),

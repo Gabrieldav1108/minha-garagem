@@ -2,14 +2,12 @@
 
 namespace App\Models;
 
-use App\Services\R2Service;
 use Database\Factories\CarFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Support\Facades\DB;
 
 /**
  * @property int $id
@@ -25,11 +23,10 @@ use Illuminate\Support\Facades\DB;
  * @property string|null $plate
  * @property string|null $color
  * @property int|null $mileage
- * @property string|null $photo_path
  */
 #[Fillable([
     'brand_code', 'model_code', 'year_code', 'brand', 'model', 'model_year', 'fuel',
-    'nickname', 'plate', 'color', 'mileage', 'photo_path',
+    'nickname', 'plate', 'color', 'mileage',
 ])]
 class Car extends Model
 {
@@ -39,15 +36,9 @@ class Car extends Model
     /** Ano que a FIPE usa para representar veículos zero quilômetro. */
     public const ZERO_KM_YEAR = 32000;
 
-    public const int PHOTO_MAX_SIZE = 5 * 1024 * 1024;
-
     protected static function booted(): void
     {
-        static::deleted(function (Car $car): void {
-            if ($photo = $car->photo_path) {
-                DB::afterCommit(fn () => app(R2Service::class)->delete($photo));
-            }
-        });
+        static::deleting(fn (Car $car) => $car->photos()->get()->each->delete());
     }
 
     /** @return array<string, string> */
@@ -66,5 +57,11 @@ class Car extends Model
     public function items(): HasMany
     {
         return $this->hasMany(Item::class);
+    }
+
+    /** @return HasMany<CarPhoto, $this> */
+    public function photos(): HasMany
+    {
+        return $this->hasMany(CarPhoto::class)->orderBy('id');
     }
 }

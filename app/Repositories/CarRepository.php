@@ -11,10 +11,10 @@ use PDOException;
 class CarRepository
 {
     /** @return Collection<int, Car> */
-    public function listWithItems(User $user): Collection
+    public function listForGarage(User $user): Collection
     {
         try {
-            return DB::transaction(fn () => $user->cars()->with('items')->latest('id')->get());
+            return DB::transaction(fn () => $user->cars()->with(['items', 'photos'])->latest('id')->get());
         } catch (PDOException $e) {
             throw new RepositoryException('Não foi possível carregar a garagem.', previous: $e);
         }

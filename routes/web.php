@@ -16,17 +16,17 @@ Route::middleware('auth')->group(function () {
 
     Route::prefix('carros/{car}')
         ->name('cars.')
-        ->whereNumber(['car', 'item'])
+        ->whereNumber(['car', 'item', 'photo'])
         ->middleware('can:manage,car')
         ->scopeBindings()
         ->group(function () {
             Route::get('/', [CarController::class, 'show'])->name('show');
             Route::patch('/', [CarController::class, 'update'])->name('update');
             Route::delete('/', [CarController::class, 'destroy'])->name('destroy');
-            Route::get('foto', [CarPhotoController::class, 'show'])->name('photo.show');
-            Route::post('foto', [CarPhotoController::class, 'store'])->name('photo.store');
-            Route::delete('foto', [CarPhotoController::class, 'destroy'])->name('photo.destroy');
-            Route::post('foto/envio', [CarPhotoController::class, 'upload'])->middleware('throttle:30,1')->name('photo.upload');
+            Route::get('fotos/{photo}', [CarPhotoController::class, 'show'])->name('photos.show');
+            Route::post('fotos', [CarPhotoController::class, 'store'])->name('photos.store');
+            Route::post('fotos/envio', [CarPhotoController::class, 'upload'])->middleware('throttle:30,1')->name('photos.upload');
+            Route::delete('fotos/{photo}', [CarPhotoController::class, 'destroy'])->name('photos.destroy');
 
             Route::post('itens', [ItemController::class, 'store'])->name('items.store');
             Route::patch('itens/{item}', [ItemController::class, 'update'])->name('items.update');
