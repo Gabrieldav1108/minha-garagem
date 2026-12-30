@@ -22,8 +22,6 @@ class CarUpdateRequest extends FormRequest
             'plate' => ['nullable', 'string', 'regex:/^[A-Z]{3}\d[A-Z\d]\d{2}$/D'],
             'color' => ['nullable', 'string', 'max:40'],
             'mileage' => ['nullable', 'integer', 'min:0', 'max:9999999'],
-            'photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
-            'remove_photo' => ['boolean'],
         ];
     }
 }

@@ -5,9 +5,10 @@ namespace Tests\Feature;
 use App\Models\Car;
 use App\Models\Item;
 use App\Models\User;
+use App\Services\R2Service;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Factory;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -130,35 +131,95 @@ class CarTest extends TestCase
             ->assertSessionHasErrors(['plate', 'mileage']);
     }
 
+    private function fakeBucket(): FilesystemAdapter
+    {
+        $disk = Storage::fake(R2Service::DISK);
+        $disk->buildTemporaryUploadUrlsUsing(fn (string $path) => ['url' => "https://bucket.test/{$path}?envio", 'headers' => []]);
+        $disk->buildTemporaryUrlsUsing(fn (string $path) => "https://bucket.test/{$path}?leitura");
+
+        return $disk;
+    }
+
+    private function sendPhoto(Car $car, FilesystemAdapter $disk): string
+    {
+        $path = $this->postJson(route('cars.photo.upload', $car), ['size' => 5])->assertCreated()->json('path');
+        $disk->put($path, 'bytes');
+        $this->post(route('cars.photo.store', $car), ['path' => $path])->assertSessionHasNoErrors();
+
+        return $path;
+    }
+
+    public function test_upload_url_is_signed_for_the_folder_of_the_car(): void
+    {
+        $this->fakeBucket();
+        $car = Car::factory()->create();
+
+        $response = $this->actingAs($car->user)->postJson(route('cars.photo.upload', $car), ['size' => 5])->assertCreated();
+
+        $this->assertStringStartsWith("cars/{$car->id}/", $response->json('path'));
+        $response->assertJson(['url' => "https://bucket.test/{$response->json('path')}?envio", 'headers' => ['Content-Type' => 'image/jpeg']]);
+        $this->assertNull($car->refresh()->photo_path);
+    }
+
     public function test_photo_is_private_replaced_and_removed(): void
     {
-        Storage::fake();
+        $disk = $this->fakeBucket();
         $car = Car::factory()->create();
         $this->actingAs($car->user);
 
-        $this->patch(route('cars.update', $car), ['photo' => UploadedFile::fake()->image('a.jpg')])->assertSessionHasNoErrors();
-        $first = $car->refresh()->photo_path;
-        $this->get(route('cars.photo', $car))->assertOk();
+        $first = $this->sendPhoto($car, $disk);
+        $this->get(route('cars.photo.show', $car))->assertRedirect("https://bucket.test/{$first}?leitura");
 
-        $this->patch(route('cars.update', $car), ['photo' => UploadedFile::fake()->image('b.jpg')]);
-        $second = $car->refresh()->photo_path;
-        Storage::assertMissing($first);
-        Storage::assertExists($second);
+        $second = $this->sendPhoto($car, $disk);
+        $this->assertSame($second, $car->refresh()->photo_path);
+        $disk->assertMissing($first);
+        $disk->assertExists($second);
 
-        $this->actingAs(User::factory()->create())->get(route('cars.photo', $car))->assertNotFound();
+        $this->post(route('cars.photo.store', $car), ['path' => $second])->assertSessionHasNoErrors();
+        $disk->assertExists($second);
 
-        $this->actingAs($car->user)->patch(route('cars.update', $car), ['remove_photo' => '1']);
-        Storage::assertMissing($second);
-        $this->get(route('cars.photo', $car))->assertNotFound();
+        $this->actingAs(User::factory()->create());
+        $this->get(route('cars.photo.show', $car))->assertNotFound();
+        $this->postJson(route('cars.photo.upload', $car), ['size' => 5])->assertNotFound();
+        $this->post(route('cars.photo.store', $car), ['path' => $second])->assertNotFound();
+        $this->delete(route('cars.photo.destroy', $car))->assertNotFound();
+        $disk->assertExists($second);
+
+        $this->actingAs($car->user)->delete(route('cars.photo.destroy', $car))->assertRedirect(route('cars.show', $car));
+        $disk->assertMissing($second);
+        $this->get(route('cars.photo.show', $car))->assertNotFound();
     }
 
-    public function test_rejects_files_that_are_not_photos(): void
+    public function test_photo_must_be_in_the_bucket_and_in_the_folder_of_the_car(): void
     {
+        $disk = $this->fakeBucket();
         $car = Car::factory()->create();
+        $name = str_repeat('a', 26).'.jpg';
+        $disk->put('cars/999/'.$name, 'bytes');
+        $this->actingAs($car->user);
 
-        $this->actingAs($car->user)
-            ->patch(route('cars.update', $car), ['photo' => UploadedFile::fake()->create('a.svg', 10, 'image/svg+xml')])
-            ->assertSessionHasErrors('photo');
+        foreach (["cars/{$car->id}/{$name}", 'cars/999/'.$name, "cars/{$car->id}/../999/{$name}"] as $path) {
+            $this->post(route('cars.photo.store', $car), ['path' => $path])->assertSessionHasErrors('path');
+        }
+
+        $this->assertNull($car->refresh()->photo_path);
+        $disk->assertExists('cars/999/'.$name);
+    }
+
+    public function test_rejects_photos_that_are_too_big(): void
+    {
+        $disk = $this->fakeBucket();
+        $car = Car::factory()->create();
+        $this->actingAs($car->user);
+
+        $this->postJson(route('cars.photo.upload', $car), ['size' => Car::PHOTO_MAX_SIZE + 1])->assertJsonValidationErrors('size');
+
+        $path = $this->postJson(route('cars.photo.upload', $car), ['size' => 5])->json('path');
+        $disk->put($path, str_repeat('a', Car::PHOTO_MAX_SIZE + 1));
+        $this->post(route('cars.photo.store', $car), ['path' => $path])->assertSessionHasErrors('path');
+
+        $disk->assertMissing($path);
+        $this->assertNull($car->refresh()->photo_path);
     }
 
     public function test_users_only_reach_their_own_cars(): void
@@ -175,14 +236,15 @@ class CarTest extends TestCase
 
     public function test_deleting_the_account_removes_cars_items_and_photos(): void
     {
-        Storage::fake();
-        $car = Car::factory()->create(['photo_path' => UploadedFile::fake()->image('a.jpg')->store('cars')]);
+        $disk = $this->fakeBucket();
+        $disk->put('cars/1/a.jpg', 'bytes');
+        $car = Car::factory()->create(['photo_path' => 'cars/1/a.jpg']);
         Item::factory()->for($car)->create();
 
         $this->actingAs($car->user)->delete(route('profile.destroy'), ['password' => 'password'])->assertSessionHasNoErrors();
 
         $this->assertDatabaseCount('cars', 0);
         $this->assertDatabaseCount('items', 0);
-        Storage::assertMissing($car->photo_path);
+        $disk->assertMissing('cars/1/a.jpg');
     }
 }

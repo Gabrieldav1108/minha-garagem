@@ -7,8 +7,8 @@ use App\Models\Item;
 use App\Models\User;
 use App\Repositories\CarRepository;
 use App\Repositories\RepositoryException;
+use App\Services\R2Service;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use PDOException;
@@ -58,29 +58,32 @@ class RepositoryFailureTest extends TestCase
 
     public function test_failed_update_keeps_the_old_photo_and_discards_the_new_one(): void
     {
-        Storage::fake();
-        $old = UploadedFile::fake()->image('a.jpg')->store('cars');
-        $car = Car::factory()->create(['photo_path' => $old]);
+        $disk = Storage::fake(R2Service::DISK);
+        $car = Car::factory()->create(['photo_path' => 'cars/1/antiga.jpg']);
+        $new = "cars/{$car->id}/".str_repeat('a', 26).'.jpg';
+        $disk->put('cars/1/antiga.jpg', 'bytes');
+        $disk->put($new, 'bytes');
         Car::updated(fn () => throw new PDOException('falha simulada'));
 
         $this->actingAs($car->user)
-            ->patch(route('cars.update', $car), ['photo' => UploadedFile::fake()->image('b.jpg')])
+            ->post(route('cars.photo.store', $car), ['path' => $new])
             ->assertInertiaFlash('toast.type', 'error');
 
-        $this->assertSame($old, $car->refresh()->photo_path);
-        $this->assertSame([$old], Storage::allFiles());
+        $this->assertSame('cars/1/antiga.jpg', $car->refresh()->photo_path);
+        $this->assertSame(['cars/1/antiga.jpg'], $disk->allFiles());
     }
 
     public function test_failed_account_deletion_keeps_cars_and_photos(): void
     {
-        Storage::fake();
-        $car = Car::factory()->create(['photo_path' => UploadedFile::fake()->image('a.jpg')->store('cars')]);
+        $disk = Storage::fake(R2Service::DISK);
+        $disk->put('cars/1/a.jpg', 'bytes');
+        $car = Car::factory()->create(['photo_path' => 'cars/1/a.jpg']);
         User::deleted(fn () => throw new PDOException('falha simulada'));
 
         $this->actingAs($car->user)->delete(route('profile.destroy'), ['password' => 'password']);
 
         $this->assertModelExists($car->user);
         $this->assertModelExists($car);
-        Storage::assertExists($car->photo_path);
+        $disk->assertExists('cars/1/a.jpg');
     }
 }

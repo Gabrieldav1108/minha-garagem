@@ -11,13 +11,11 @@ use App\Models\Car;
 use App\Models\User;
 use App\Repositories\CarRepository;
 use App\Repositories\ItemRepository;
-use App\Repositories\RepositoryException;
 use App\Services\FipeException;
 use App\Services\FipeService;
 use Illuminate\Container\Attributes\CurrentUser;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -93,31 +91,7 @@ class CarController extends Controller
 
     public function update(CarUpdateRequest $request, Car $car): RedirectResponse
     {
-        $oldPhoto = $car->photo_path;
-        $newPhoto = null;
-        $attributes = $request->safe(['nickname', 'plate', 'color', 'mileage']);
-
-        if ($photo = $request->file('photo')) {
-            $newPhoto = $photo->store('cars') ?: null;
-            $attributes['photo_path'] = $newPhoto ?? $oldPhoto;
-        } elseif ($request->boolean('remove_photo')) {
-            $attributes['photo_path'] = null;
-        }
-
-        try {
-            $this->cars->update($car, $attributes);
-        } catch (RepositoryException $e) {
-            // O carro continua com a foto antiga; a nova ficaria órfã no disco.
-            if ($newPhoto) {
-                Storage::delete($newPhoto);
-            }
-
-            throw $e;
-        }
-
-        if ($oldPhoto && $oldPhoto !== $car->photo_path) {
-            Storage::delete($oldPhoto);
-        }
+        $this->cars->update($car, $request->validated());
 
         return to_route('cars.show', $car);
     }

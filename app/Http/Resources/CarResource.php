@@ -26,7 +26,7 @@ class CarResource extends JsonResource
             'mileage' => $this->mileage,
             // O trecho do caminho muda a cada foto nova e evita a imagem antiga do cache.
             'photo_url' => $this->photo_path
-                ? route('cars.photo', ['car' => $this->id, 'v' => substr(md5($this->photo_path), 0, 8)], false)
+                ? route('cars.photo.show', ['car' => $this->id, 'v' => substr(md5($this->photo_path), 0, 8)], false)
                 : null,
         ];
     }

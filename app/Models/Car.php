@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\R2Service;
 use Database\Factories\CarFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -9,7 +10,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 
 /**
  * @property int $id
@@ -39,12 +39,13 @@ class Car extends Model
     /** Ano que a FIPE usa para representar veículos zero quilômetro. */
     public const ZERO_KM_YEAR = 32000;
 
+    public const int PHOTO_MAX_SIZE = 5 * 1024 * 1024;
+
     protected static function booted(): void
     {
-        // Só apaga a foto depois do commit: um rollback não a traria de volta.
         static::deleted(function (Car $car): void {
             if ($photo = $car->photo_path) {
-                DB::afterCommit(fn () => Storage::delete($photo));
+                DB::afterCommit(fn () => app(R2Service::class)->delete($photo));
             }
         });
     }
