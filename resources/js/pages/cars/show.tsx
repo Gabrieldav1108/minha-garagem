@@ -2,6 +2,7 @@ import { Deferred, Head } from '@inertiajs/react';
 import { Plus } from 'lucide-react';
 import CarDialog from '@/components/cars/car-dialog';
 import CarImage from '@/components/cars/car-image';
+import CarPhotoActions from '@/components/cars/car-photo-actions';
 import ItemDialog from '@/components/cars/item-dialog';
 import ItemRow from '@/components/cars/item-row';
 import ConfirmDelete from '@/components/confirm-delete';
@@ -86,6 +87,7 @@ export default function CarShow({
                             <FipePrice fipe={fipe} />
                         </Deferred>
                     </div>
+                    <CarPhotoActions car={car} />
                 </div>
                 <div className="aspect-[2/1] overflow-hidden max-md:order-first md:aspect-auto md:h-80">
                     <CarImage car={car} />

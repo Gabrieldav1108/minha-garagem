@@ -1,7 +1,7 @@
 const MAX_SIDE = 1600;
 
 /**
- * Reduz a foto antes do envio, para caber no limite de upload do PHP.
+ * Reduz a foto antes do envio, para gastar menos dados e espaço no bucket.
  * Redesenhar a imagem também descarta os metadados, como a localização.
  */
 export async function resizePhoto(file: File): Promise<File> {
