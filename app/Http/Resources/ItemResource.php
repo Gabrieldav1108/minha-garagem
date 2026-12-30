@@ -1,0 +1,30 @@
+<?php
+
+namespace App\Http\Resources;
+
+use App\Models\Item;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+
+/**
+ * @mixin Item
+ */
+class ItemResource extends JsonResource
+{
+    /** @return array<string, mixed> */
+    public function toArray(Request $request): array
+    {
+        return [
+            'id' => $this->id,
+            'name' => $this->name,
+            'category' => $this->category->value,
+            'priority' => $this->priority->value,
+            'quantity' => $this->quantity,
+            'estimated_price_cents' => $this->estimated_price_cents,
+            'paid_price_cents' => $this->paid_price_cents,
+            'url' => $this->url,
+            'notes' => $this->notes,
+            'purchased' => $this->purchased_at !== null,
+        ];
+    }
+}
